@@ -1,0 +1,162 @@
+substitutions:
+  device_name: destovka-hladina
+  friendly_name: "Dešťovka hladina"
+  v_empty: "0.142"
+  v_full: "2.50"
+  tank_height_m: "2.194"
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-poe
+  framework:
+    type: arduino
+
+logger:
+
+api:
+
+ota:
+  - platform: esphome
+
+ethernet:
+  type: LAN8720
+  mdc_pin: GPIO23
+  mdio_pin: GPIO18
+  clk:
+    mode: CLK_OUT
+    pin: GPIO17
+  phy_addr: 0
+  power_pin:
+    number: GPIO12
+    ignore_strapping_warning: true
+
+button:
+  - platform: restart
+    name: "${friendly_name} Restart"
+
+sensor:
+  - platform: adc
+    pin: GPIO35
+    name: "Napětí čidla"
+    id: sensor_voltage
+    attenuation: 12db
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 3
+    update_interval: 5s
+    filters:
+      - median:
+          window_size: 7
+          send_every: 3
+          send_first_at: 1
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 1
+
+  - platform: template
+    name: "Hladina vody"
+    id: water_level
+    unit_of_measurement: m
+    device_class: distance
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: |-
+      const float voltage = id(sensor_voltage).state;
+      const float v_empty = ${v_empty};
+      const float v_full = ${v_full};
+      const float tank_height_m = ${tank_height_m};
+
+      if (isnan(voltage) || isnan(v_empty) || isnan(v_full) || isnan(tank_height_m)) {
+        return NAN;
+      }
+      if (v_full <= v_empty || tank_height_m <= 0.0f) {
+        return NAN;
+      }
+
+      float ratio = (voltage - v_empty) / (v_full - v_empty);
+      if (isnan(ratio)) {
+        return NAN;
+      }
+      if (ratio < 0.0f) {
+        ratio = 0.0f;
+      } else if (ratio > 1.0f) {
+        ratio = 1.0f;
+      }
+
+      return ratio * tank_height_m;
+    filters:
+      - median:
+          window_size: 5
+          send_every: 1
+          send_first_at: 1
+      - sliding_window_moving_average:
+          window_size: 6
+          send_every: 1
+
+  - platform: template
+    name: "Zaplnění nádrže"
+    id: tank_fill
+    unit_of_measurement: "%"
+    icon: mdi:water-percent
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: |-
+      const float voltage = id(sensor_voltage).state;
+      const float v_empty = ${v_empty};
+      const float v_full = ${v_full};
+      const float tank_height_m = ${tank_height_m};
+
+      if (isnan(voltage) || isnan(v_empty) || isnan(v_full) || isnan(tank_height_m)) {
+        return NAN;
+      }
+      if (v_full <= v_empty || tank_height_m <= 0.0f) {
+        return NAN;
+      }
+
+      float ratio = (voltage - v_empty) / (v_full - v_empty);
+      if (isnan(ratio)) {
+        return NAN;
+      }
+      if (ratio < 0.0f) {
+        ratio = 0.0f;
+      } else if (ratio > 1.0f) {
+        ratio = 1.0f;
+      }
+
+      const float pi = 3.14159265f;
+      const float segment_area_ratio =
+        (acosf(1.0f - 2.0f * ratio) -
+         (1.0f - 2.0f * ratio) * sqrtf(4.0f * ratio * (1.0f - ratio))) / pi;
+
+      if (isnan(segment_area_ratio)) {
+        return NAN;
+      }
+
+      return segment_area_ratio * 100.0f;
+    filters:
+      - median:
+          window_size: 5
+          send_every: 1
+          send_first_at: 1
+      - sliding_window_moving_average:
+          window_size: 6
+          send_every: 1
+
+  - platform: uptime
+    name: "${friendly_name} Uptime"
+    update_interval: 60s
+
+text_sensor:
+  - platform: version
+    name: "${friendly_name} ESPHome Version"
+    hide_timestamp: true
+
+  - platform: ethernet_info
+    ip_address:
+      name: "${friendly_name} IP adresa"
